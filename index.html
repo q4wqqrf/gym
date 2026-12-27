@@ -89,6 +89,13 @@ nav .now small{font-weight:700}
 #prof .stats div{background:var(--card);border:1px solid var(--line)}#prof .note{margin:8px 0}#prof .opt{margin:8px 0}#prof .stats{margin:4px 0 10px}
 #bar .acts{display:flex;gap:6px;flex:none}
 header .sp{margin-left:auto}
+.advice{display:flex;gap:10px;align-items:center;margin:0 0 10px;padding:9px 12px;border-radius:9px;background:var(--bg)}.advice>div{flex:1}.advice b,.advice span{display:block}.advice span{font-size:14px;color:var(--sub)}
+.tools .goal{flex:none;width:112px}.tools.two2 button{flex:1;font-size:14px}
+.memo{margin:0 0 10px}p.memo{white-space:pre-wrap;overflow-wrap:anywhere;border-left:3px solid var(--key);padding:2px 0 2px 10px}div.memo{display:flex;gap:8px;align-items:flex-end}
+textarea{font:inherit;font-size:16px;color:inherit;flex:1;min-width:0;border:1px solid var(--line);border-radius:9px;background:var(--bg);padding:9px 10px;resize:vertical}
+.swapped{display:flex;justify-content:space-between;align-items:center;margin:0 0 6px;font-size:14px;color:var(--today)}
+.set .prb{color:var(--today);font-weight:700}.set .prb:empty{display:none}
+#toast{position:fixed;left:14px;right:14px;top:calc(env(safe-area-inset-top) + 10px);max-width:492px;margin:auto;background:var(--key);color:var(--on);font-weight:600;padding:13px 16px;border-radius:11px;z-index:8;text-align:center}
 .fig path,.fig circle{stroke-linecap:round;stroke-linejoin:round;fill:none}
 .fig .bd{stroke:var(--man)}.fig .fr{stroke:var(--man2)}.fig .ha,.fig .hh{stroke:var(--card)}.fig .hh{fill:var(--card)}
 .fig .bf{fill:var(--man);stroke:var(--man);stroke-width:5}.fig .hd{fill:var(--man)}
@@ -138,7 +145,7 @@ const pad=n=>String(n).padStart(2,'0');
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
 const dow=s=>new Date(s+'T12:00').getDay();
 // names: 운동 이름, lists: 분할 날별 운동 목록, week: 요일별 분할 날(null이면 휴식), customs: 직접 작성한 분할
-const fresh=()=>({v:2,level:null,split:null,customs:[],week:Array(7).fill(null),lists:{},names:{},focus:{},logs:{},style:null,styles:{},counts:{},base:{},kinds:{},info:null,cardio:{},body:{}});
+const fresh=()=>({v:2,level:null,split:null,customs:[],week:Array(7).fill(null),lists:{},names:{},focus:{},logs:{},style:null,styles:{},counts:{},base:{},kinds:{},info:null,cardio:{},body:{},memo:{},goals:{},swap:{}});
 const strs=a=>Array.isArray(a)&&a.every(x=>typeof x==='string');
 function validBase(d){
   return Object.values(d.names).every(n=>typeof n==='string')&&d.logs&&typeof d.logs==='object'
@@ -165,6 +172,7 @@ function read(d){
     map('base',x=>!!x&&typeof x==='object'&&Object.values(x).every(y=>typeof y==='string'));
     if(d.info&&!(typeof d.info==='object'&&['','m','f'].includes(d.info.sex)&&Number.isInteger(d.info.age)&&strs([d.info.at,d.info.height,d.info.weight])))d.info=null;
     if(d.body===undefined)d.body=d.info&&/^[0-9-]{10}$/.test(d.info.at)&&(d.info.weight||d.info.height)?{[d.info.at]:{w:d.info.weight,h:d.info.height}}:{};
+    map('memo',x=>typeof x==='string');map('goals',x=>typeof x==='string');map('swap',x=>!!x&&typeof x==='object'&&Object.values(x).every(y=>typeof y==='string'));
     map('body',x=>!!x&&typeof x==='object'&&strs([x.w||'',x.h||'']));
     map('cardio',x=>!!x&&typeof x==='object'&&typeof x.did==='boolean'&&strs(['type','min','sec','km','grade','w'].map(k=>x[k]===undefined?'':x[k])));
     if(d.v===2)return Array.isArray(d.week)&&d.week.length===7&&d.week.every(x=>x===null||typeof x==='string')
@@ -694,11 +702,11 @@ async function keepAwake(){
   }catch(e){}
 }
 const splitKey=k=>{const i=k.lastIndexOf(':');return [k.slice(0,i),+k.slice(i+1)]};
-function queue(){return list(db.week[ses.day]||'').flatMap(id=>fill(countOf(id),i=>id+':'+i))}
+function queue(){return dayIds(db.week[ses.day]||'',ses.date).flatMap(id=>fill(countOf(id),i=>id+':'+i))}
 const undone=k=>{const [id,i]=splitKey(k);return !ses.done.includes(k)&&!(todays(id)[i]||[])[1]};
 // 같은 운동의 남은 세트 → 아래쪽 운동 → 위쪽에 남은 운동 순서
 function nextKey(from){
-  const q=queue(),ids=list(db.week[ses.day]||''),id=from&&splitKey(from)[0],n=Math.max(0,ids.indexOf(id));
+  const q=queue(),ids=dayIds(db.week[ses.day]||'',ses.date),id=from&&splitKey(from)[0],n=Math.max(0,ids.indexOf(id));
   for(const x of [...ids.slice(n),...ids.slice(0,n)]){const k=q.find(k=>splitKey(k)[0]===x&&undone(k));if(k)return k}
   return '';
 }
@@ -745,6 +753,8 @@ function mark(){
     e.classList.toggle('cur',!!here&&ses.cur===e.dataset.k);
     e.classList.toggle('need',!!here&&ses.phase!=='set'&&ses.last===e.dataset.k&&!e.querySelector('.r').value);
   });
+  const bests={};
+  document.querySelectorAll('.set').forEach(e=>{const [id,i]=splitKey(e.dataset.k);e.querySelector('.prb').textContent=(todays(id)[i]||[])[1]?prOf(id,i,{...(bests[id]||(bests[id]=bestBefore(id)))}):''});
   document.querySelectorAll('.jump').forEach(e=>e.hidden=!here||!ses.cur||splitKey(ses.cur)[0]===e.dataset.id);
   bar.hidden=!ses||!!wiz||picking;document.body.style.paddingBottom=bar.hidden?'':'190px';
   if(bar.hidden)return;
@@ -752,7 +762,7 @@ function mark(){
   const end=el('div',{className:'acts'},...(ses.hist&&ses.hist.length?[el('button',{textContent:'되돌리기',onclick:undoStep})]:[]),el('button',{textContent:'운동 끝',onclick(){if(ses.phase==='end')finishSession();else ask('운동을 끝낼까요? 적은 기록은 그대로 남아요.',finishSession)}}));
   if(ses.phase==='end')bar.replaceChildren(el('div',{},el('div',{className:'top'},el('b',{textContent:'오늘 루틴을 다 했어요'}),end)));
   else{
-    const w=setWeight(ses.cur),text=setName(ses.cur)+(w?' · '+w:''),n=splitKey(ses.cur)[1]+1;
+    const w=setWeight(ses.cur),goal=targetFor(...splitKey(ses.cur)),text=setName(ses.cur)+(w?' · '+w:'')+(goal?' · 목표 '+goal+'회':''),n=splitKey(ses.cur)[1]+1;
     if(ses.phase==='set')bar.replaceChildren(el('div',{},el('div',{className:'top'},el('div',{},'지금 할 세트',el('b',{textContent:text})),end),el('button',{className:'key',textContent:'세트 완료',onclick:complete})));
     else bar.replaceChildren(el('div',{},el('div',{className:'top'},el('div',{},el('span',{className:'time'}),el('div',{className:'msg'})),end),el('div',{textContent:'다음: '+text}),el('button',{className:'key',textContent:n+'세트 시작',onclick:beginSet})));
   }
@@ -911,7 +921,8 @@ function growth(id){
     pts.push({k,v:f(b),set:heavy?b[0]+'kg×'+b[1]:b[1]+'회'});
   }
   pts.forEach(p=>p.text=heavy?p.set+' (예상 최대 '+one(p.v)+'kg)':p.set);
-  return {id,heavy,pts,diff:pts.length?pts[pts.length-1].v-pts[0].v:0};
+  if(assisted(id)&&heavy){pts.forEach(p=>{const a=db.logs[p.k][id].filter(s=>+s[1]&&+s[0]),b=a.reduce((m,s)=>+s[0]<+m[0]||(+s[0]===+m[0]&&+s[1]>+m[1])?s:m);p.v=+b[0];p.set=p.text='보조 '+b[0]+'kg×'+b[1]})}
+  return {id,heavy,inv:assisted(id)&&heavy,pts,diff:pts.length?pts[pts.length-1].v-pts[0].v:0};
 }
 function renderProfile(){
   const i=db.info||{},sec=(t,...k)=>el('section',{className:'card'},el('h2',{textContent:t}),...k),out=[];
@@ -919,7 +930,7 @@ function renderProfile(){
   const runs=Object.keys(db.cardio).filter(cardioDone).sort(),days=new Set(runs);
   Object.keys(db.logs).forEach(k=>{if(Object.values(db.logs[k]).some(a=>a.some(s=>+s[1])))days.add(k)});
   const more=g.filter(x=>x.pts.length>1),stat=(v,t)=>el('div',{},el('b',{textContent:v}),el('span',{textContent:t}));
-  out.push(el('div',{className:'stats'},stat(days.size+'일','운동한 날'),stat([...days].filter(k=>k.slice(0,7)===today().slice(0,7)).length+'일','이번 달'),stat(more.length?more.filter(x=>x.diff>.05).length+'/'+more.length+'개':'-','늘어난 운동')));
+  out.push(el('div',{className:'stats'},stat(days.size+'일','운동한 날'),stat([...days].filter(k=>k.slice(0,7)===today().slice(0,7)).length+'일','이번 달'),stat(more.length?more.filter(x=>(x.inv?-x.diff:x.diff)>.05).length+'/'+more.length+'개':'-','늘어난 운동')));
   // 기본 정보
   const a=ageOf(i),facts=[i.sex?(i.sex==='m'?'남':'여'):'',a?a+'세':'',i.height?i.height+'cm':'',i.weight?i.weight+'kg':'',db.level].filter(Boolean);
   out.push(sec('기본 정보',el('div',{className:'line'},el('span',{textContent:facts.join(' · ')}),el('button',{className:'plain',textContent:'수정',onclick(){go({step:'info'})}}))));
@@ -947,6 +958,8 @@ function renderProfile(){
     head.setAttribute('aria-expanded',openGrow===x.id);
     return openGrow===x.id?[head,lineChart(x.pts,x.heavy?'kg':'회',labelOf(x.id)),el('details',{className:'tip'},el('summary',{textContent:'날짜별 기록'}),...x.pts.slice().reverse().map(p=>el('p',{textContent:md(p.k)+' · '+p.text})))]:[head];
   });
+  const rec=allRecords(),line=x=>el('p',{},el('b',{textContent:labelOf(x.id)}),` ${x.set} · ${x.t} · ${md(x.k)}`);
+  out.push(sec('신기록',...(rec.length?[...rec.slice(0,5).map(line),...(rec.length>5?[el('details',{className:'tip'},el('summary',{textContent:`이전 신기록 ${rec.length-5}개`}),...rec.slice(5).map(line))]:[])]:[el('p',{className:'note',textContent:'같은 운동을 두 번째 할 때부터 신기록을 찾아줘요.'})])));
   out.push(sec('운동 성장',...(rows.length?[el('p',{className:'note',textContent:'첫 기록과 최근 기록의 가장 잘한 세트를 비교해요. 무게 운동은 한 번에 들 수 있는 예상 최대 무게로 계산하고, 횟수가 많을수록 덜 정확해요.'}),...rows]:[el('p',{className:'note',textContent:'운동을 기록하면 여기서 얼마나 늘었는지 보여줘요.'})])));
   // 유산소
   if(runs.length){
@@ -955,6 +968,130 @@ function renderProfile(){
     out.push(sec('유산소',...k));
   }
   $('prof').replaceChildren(el('header',{},el('h1',{textContent:'프로필'}),el('button',{className:'key',textContent:'닫기',onclick(){profile=false;render();scrollTo(0,0)}})),...out);
+}
+// ── 오늘만 바꾼 운동 ── swap[날짜][원래 운동]=대신 할 운동. 루틴 자체는 그대로
+function dayIds(name,k=date){const r=list(name),m=db.swap[k]||{};return r.map(id=>m[id]&&db.names[m[id]]&&!r.includes(m[id])?m[id]:id)}
+// ── 다음 무게·횟수 추천 ── 목표 횟수의 위쪽 끝을 모든 본세트에서 채우면 무게를 올림
+const RANGES=['3-5','5-8','6-10','8-12','10-15','12-20','15-25'],RANGE_OF={C:'6-10',M:'8-12',I:'10-15',S:'10-15'};
+const assisted=id=>/어시스트/.test(db.names[id]); // 보조 무게는 줄어들수록 어려움
+const goalText=id=>RANGES.includes(db.goals[id])?db.goals[id]:RANGE_OF[kindOf(db.names[id],db.focus[id])];
+const daysOf=id=>Object.keys(db.logs).filter(k=>k<date&&(db.logs[k][id]||[]).some(s=>+s[1])).sort().reverse();
+function stepOf(id,w){
+  const big=kindOf(db.names[id],db.focus[id])==='C'&&(/^하체/.test(db.focus[id]||'')||/데드리프트|스쿼트|레그 ?프레스|랙 ?풀/.test(db.names[id]));
+  return w<10?1:w<20?2:big&&w>=60?5:2.5;
+}
+function mainSets(id,k){ // 그날 가장 무거웠던 세트들
+  const a=db.logs[k][id].filter(s=>+s[1]),W=Math.max(0,...a.map(s=>+s[0]||0)),m=a.filter(s=>(+s[0]||0)===W).map(s=>+s[1]);
+  return {W,n:a.length,reps:styleOf(id)==='restpause'?m.slice(0,1):m};
+}
+function advise(id){
+  const ds=daysOf(id);if(!ds.length)return null;
+  const [lo,hi]=goalText(id).split('-').map(Number),a=mainSets(id,ds[0]),b=ds[1]&&mainSets(id,ds[1]),inv=assisted(id),step=stepOf(id,a.W);
+  const gap=Math.round((new Date(date+'T12:00')-new Date(ds[0]+'T12:00'))/864e5),low=Math.min(...a.reps),num=x=>String(Math.round(x*10)/10);
+  const easier=()=>num(inv?a.W+step*2:Math.max(step,Math.min(a.W-step,Math.round(a.W*.9/step)*step))),more=a.reps.map(r=>Math.min(hi,r+1));
+  if(gap>=21)return a.W?{w:easier(),reps:[lo],why:`${gap}일 만이라 조금 가볍게 다시 시작해요.`}:{w:'',reps:a.reps,why:`${gap}일 만이라 지난번만큼만 해요.`};
+  if(low>=hi&&a.n>1){
+    if(!a.W)return {w:'',reps:a.reps.map(r=>r+1),why:`모든 세트에서 ${hi}회를 채웠어요. 세트를 늘리거나 무게를 달아도 좋아요.`};
+    if(inv&&a.W<=step)return {w:num(a.W),reps:a.reps,why:'보조가 거의 필요 없어요. 보조 없이 도전해 봐요.'};
+    return {w:num(inv?a.W-step:a.W+step),reps:[lo],why:`지난번에 모두 ${hi}회를 채웠어요. ${inv?'보조를 줄여요':'무게를 올려요'}.`};
+  }
+  if(a.W&&b&&b.W===a.W&&low<lo&&Math.min(...b.reps)<lo)return {w:easier(),reps:[lo],why:`두 번 연속 ${lo}회를 못 채웠어요. 조금 낮춰서 자세부터 잡아요.`};
+  return {w:a.W?num(a.W):'',reps:more,why:low<lo?`먼저 모든 세트에서 ${lo}회를 채워 봐요.`:a.n<2?'지난번에 한 세트만 했어요. 같은 무게로 세트를 채워 봐요.':`모든 세트에서 ${hi}회를 채우면 ${a.W?inv?'보조를 줄여요':'무게를 올려요':'다음 단계로 가요'}.`};
+}
+const adviceText=a=>(a.w?a.w+'kg × ':'')+(a.reps.every(r=>r===a.reps[0])?a.reps[0]:a.reps.join(', '))+'회';
+// 추천 무게를 쓰고 있을 때 i번째 세트의 목표 횟수
+function targetFor(id,i,pl=planOf(id),a=advise(id)){
+  if(!a||date<today())return '';
+  const free=styleOf(id)==='free';if(!free&&pl[i][1]!==1)return '';
+  if(a.w&&+(free?(todays(id)[i]||[])[0]||0:baseOf(id))!==+a.w)return '';
+  const j=free?i:pl.slice(0,i).filter(x=>x[1]===1).length;return String(a.reps[Math.min(j,a.reps.length-1)]);
+}
+function adviceBox(id){
+  if(date<today())return null;
+  const a=advise(id),st=styleOf(id),n=countOf(id);
+  if(!a)return el('p',{className:'note advice',textContent:assisted(id)?'첫 기록이에요. 목표 횟수를 겨우 채우는 보조 무게로 시작해 봐요.':`첫 기록이에요. ${goalText(id).replace('-','~')}회 하고 2~3회 더 할 수 있는 무게로 시작해 봐요.`});
+  const used=!a.w||(st==='free'?fill(n,i=>+((todays(id)[i]||[])[0]||0)).every(w=>w===+a.w):+baseOf(id)===+a.w);
+  return el('div',{className:'advice'},el('div',{},el('b',{textContent:'추천 '+adviceText(a)}),el('span',{textContent:a.why})),...(used?[]:[el('button',{textContent:'적용',label:labelOf(id)+' 추천 무게 적용',onclick(){
+    if(st==='free'){for(let i=0;i<n;i++)if(!(todays(id)[i]||[])[1])record(id,i,0,a.w)}
+    else{(db.base[date]||(db.base[date]={}))[id]=a.w;const pl=planOf(id);todays(id).forEach((s,i)=>{if(!s[1])s[0]=weightFor(pl[i][1],a.w)})} // 이미 한 세트의 무게는 그대로 둠
+    save();render();
+  }})]));
+}
+// ── 신기록 ── 첫 기록은 기준이 되고, 그 뒤부터 비교. 15회가 넘는 세트는 예상 최대 무게가 부정확해 무게로만 봄
+function better(best,s){
+  const w=+s[0]||0,r=+s[1]||0;if(!r)return '';
+  if(!best.any)return '';
+  if(!w)return !best.w&&r>best.r?'최다 횟수':'';
+  if(w>best.w)return '최고 무게';
+  return r<=15&&oneRep(s)>best.e+.01?'신기록':'';
+}
+function addBest(best,s){
+  const w=+s[0]||0,r=+s[1]||0;if(!r)return best;
+  best.any=true;best.w=Math.max(best.w,w);if(!w)best.r=Math.max(best.r,r);if(w&&r<=15)best.e=Math.max(best.e,oneRep(s));return best;
+}
+const noBest=()=>({any:false,w:0,r:0,e:0});
+function bestBefore(id){const b=noBest();for(const k in db.logs)if(k<date)(db.logs[k][id]||[]).forEach(s=>addBest(b,s));return b}
+function prOf(id,i,b=bestBefore(id)){
+  if(assisted(id)||!b.any)return '';
+  const a=todays(id);for(let j=0;j<i;j++)if(a[j])addBest(b,a[j]);
+  return a[i]?better(b,a[i]):'';
+}
+let toastTimer=0;
+function toast(text){
+  let t=$('toast');if(!t){t=el('div',{id:'toast'});t.setAttribute('role','status');document.body.append(t)}
+  t.textContent=text;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true},4000);
+}
+function announce(id,i){const p=prOf(id,i);if(p)toast(`${p==='신기록'?p:p+' 신기록'}! ${db.names[id]} ${fmt(todays(id)[i])}`)}
+function allRecords(){ // 하루에 운동마다 마지막으로 깬 기록 하나
+  const out=[],days=Object.keys(db.logs).sort();
+  for(const id in db.names){if(assisted(id))continue;const b=noBest();
+    for(const k of days){const base={...b};let hit=null;for(const s of db.logs[k][id]||[]){if(base.any){const t=better(b,s);if(t)hit={k,id,t,set:fmt(s)}}addBest(b,s)}if(hit)out.push(hit)}}
+  return out.sort((x,y)=>y.k.localeCompare(x.k));
+}
+// ── 메모와 대체 운동 ──
+let memoOpen='',swapOpen='';
+function memoBox(id){
+  if(memoOpen===id){
+    const t=el('textarea',{value:db.memo[id]||'',maxLength:200,rows:2,label:labelOf(id)+' 메모',placeholder:'예: 의자 4번 칸, 그립 넓게',oninput(){if(this.value.trim())db.memo[id]=this.value;else delete db.memo[id];save()}});
+    return el('div',{className:'memo'},t,el('button',{className:'key',textContent:'완료',label:'메모 완료',onclick(){memoOpen='';render()}}));
+  }
+  return db.memo[id]?el('p',{className:'memo',textContent:db.memo[id]}):null;
+}
+const gear=n=>(plain(n).match(/바벨|덤벨|케이블|스미스|머신|로프/)||[''])[0];
+// 움직임이 같은 운동끼리 묶음. 대체 운동은 같은 묶음을 먼저 추천
+const MOVES=['pullup chinup pulldown pulldownN','seatrow machrow chestrow bentrow tbar dbrow invrow','cgbench chestpress pushup','incpress decpush','pecdeck crossover fly incfly','curl cablecurl seatcurl incurl preacher concen','pushdown kickback cabkick','skull ohext cableoh','ohp seatohp arnold','frontraise cabfront','lateral cablat machlat','rearfly revpec facepull','squat frontsquat hack legpress','bulgarian lunge','deadlift rackpull rdl stiff','legcurl seatlegcurl','hipthrust bridge','calf seatcalf'].map(x=>x.split(' '));
+const moveOf=n=>{const i=INFO[plain(n)],k=i&&i.pose.split(':')[0];return k?MOVES.findIndex(m=>m.includes(k)):-1};
+function alternatives(id){
+  const name=db.names[id],known=CATALOG.find(e=>plain(e.name)===plain(name)),f=db.focus[id]||(known?known.focus[0]:'');if(!f)return null;
+  const part=f.split('|')[0],taken=new Set([...dayIds(db.week[day]),...list(db.week[day])].map(x=>plain(db.names[x]))),kind=kindOf(name,f);
+  const did=new Set(Object.values(db.logs).flatMap(l=>Object.keys(l)).map(x=>plain(db.names[x]||'')));
+  return pool().filter(e=>!taken.has(plain(e.name))&&e.focus.some(x=>x.startsWith(part+'|'))).map(e=>{
+    const same=e.focus.includes(f);
+    return {e,f:same?f:e.focus.find(x=>x.startsWith(part+'|')),s:(same?10:0)+(e.focus[0]===f?2:0)+(kindOf(e.name,f)===kind?2:0)+(did.has(plain(e.name))?1.5:0)+(gear(e.name)!==gear(name)?1:0)+(moveOf(name)>=0&&moveOf(e.name)===moveOf(name)?4:0)};
+  }).sort((a,b)=>b.s-a.s).slice(0,6);
+}
+function doSwap(orig,cur,next){
+  const m=db.swap[date]||(db.swap[date]={}),n=countOf(cur);
+  if(next===orig)delete m[orig];else{m[orig]=next;if(!db.counts[next]&&!previous(next)&&styleOf(next)===styleOf(cur))db.counts[next]=n}
+  if(!Object.keys(m).length)delete db.swap[date];
+  if(ses&&ses.date===date&&ses.day===day){
+    if(ses.cur&&splitKey(ses.cur)[0]===cur)ses.cur=queue().find(k=>splitKey(k)[0]===next&&undone(k))||'';
+    if(ses.last&&splitKey(ses.last)[0]===cur)ses.last='';
+    ses.hist=[];saveSes();
+  }
+  swapOpen='';save();render();
+}
+function swapBox(id,orig){
+  if(swapOpen!==id)return null;
+  const a=alternatives(id),box=el('div',{className:'swap'});
+  if(!a||!a.length){box.append(el('p',{className:'note',textContent:a?'같은 부위의 다른 운동을 찾지 못했어요.':"'루틴 수정'에서 집중 부위를 고르면 비슷한 운동을 추천해 줘요."}));return box}
+  box.append(el('p',{className:'note',textContent:'이 날만 바뀌고 루틴은 그대로예요.'+(todays(id).some(s=>s[1])?' 이미 한 세트는 기록에 남아요.':'')}));
+  a.forEach(({e,f})=>{
+    const old=findId(e.name,f)||findId(e.name,''),p=old&&previous(old),info=INFO[plain(e.name)];
+    const b=el('button',{className:'opt ex',onclick:()=>doSwap(orig,id,ensureId(e.name,f))},el('span',{},e.name,el('small',{textContent:focusText(f)+(p?' · 지난번 '+fmtAll(p.sets):'')})));
+    if(info)b.insertAdjacentHTML('beforeend',figure(info.pose,true));box.append(b);
+  });
+  return box;
 }
 const plain=plainName;
 const jamo=t=>plain(t).normalize('NFD');
@@ -1018,45 +1155,53 @@ function record(id,i,j,v){
 const focusText=f=>f?f.replace('|',' · '):'';
 const labelOf=id=>db.names[id]+(db.focus[id]?' '+focusText(db.focus[id]):'');
 const findId=(n,f)=>Object.keys(db.names).find(id=>plain(db.names[id])===plain(n)&&(db.focus[id]||'')===f&&(plain(n)||db.names[id]===n));
-function card(id,idx,r){
-  const name=labelOf(id),st=styleOf(id),S=STYLES[st],p=previous(id),n=countOf(id),pl=S.plan(n),free=st==='free',weights=[];
+function card(id,idx,r,orig=id){
+  const name=labelOf(id),st=styleOf(id),S=STYLES[st],p=previous(id),n=countOf(id),pl=S.plan(n),free=st==='free',weights=[],repIn=[];
   const move=d=>{[r[idx],r[idx+d]]=[r[idx+d],r[idx]];save();render()};
   const c=el('section',{className:'card'},el('div',{className:'head'},
     el('h2',{},db.names[id],...(db.focus[id]?[el('span',{className:'focus',textContent:focusText(db.focus[id])})]:[])),
     el('button',{textContent:'↑',label:name+' 순서 위로',disabled:!idx,onclick:()=>move(-1)}),
     el('button',{textContent:'↓',label:name+' 순서 아래로',disabled:idx===r.length-1,onclick:()=>move(1)})));
+  if(orig!==id)c.append(el('p',{className:'swapped'},'이 날만 '+db.names[orig]+' 대신',el('button',{className:'plain',textContent:'원래대로',onclick:()=>doSwap(orig,id,orig)})));
   const last=el('p',{className:'last'});
   if(p){const [,m,d]=p.k.split('-');last.append(`${+m}/${+d}(${DAYS[dow(p.k)]}) `,el('b',{textContent:fmtAll(p.sets)}))}
   else last.textContent='이전 기록 없음';
-  const sel=el('select',{label:name+' 세트 방식',onchange(){
+  const sel=el('select',{className:'sty',label:name+' 세트 방식',onchange(){
     if(this.value===db.style)delete db.styles[id];else db.styles[id]=this.value;
     delete db.counts[id];save();render();
   }},...Object.entries(STYLES).map(([k,s])=>el('option',{value:k,textContent:s.name})));
   sel.value=st;
-  c.append(last,el('div',{className:'tools'},sel),...[tipBox(db.names[id],db.focus[id])].filter(Boolean));
+  const goal=el('select',{className:'goal',label:name+' 목표 횟수',onchange(){db.goals[id]=this.value;save();render()}},...RANGES.map(x=>el('option',{value:x,textContent:x.replace('-','~')+'회'})));goal.value=goalText(id);
+  const tool=(t,on,f)=>{const b=el('button',{textContent:t,label:name+' '+t,onclick:f});b.setAttribute('aria-expanded',on);return b};
+  c.append(last,...[memoBox(id),adviceBox(id)].filter(Boolean),el('div',{className:'tools'},sel,goal),
+    el('div',{className:'tools two2'},tool('메모',memoOpen===id,()=>{memoOpen=memoOpen===id?'':id;render();const t=document.querySelector('.memo textarea');if(t)t.focus()}),tool('대체 운동',swapOpen===id,()=>{swapOpen=swapOpen===id?'':id;render()})),
+    ...[swapBox(id,orig),tipBox(db.names[id],db.focus[id])].filter(Boolean));
+  const ghost=()=>{const a=advise(id);repIn.forEach((e,i)=>{e.placeholder=targetFor(id,i,pl,a)||(p&&p.sets[i]||[])[1]||''})};
   const auto=i=>free?'':weightFor(pl[i][1],baseOf(id));
   if(!free)c.append(el('div',{className:'base'},el('span',{textContent:S.base}),el('input',{type:'text',inputMode:'decimal',autocomplete:'off',maxLength:6,value:baseOf(id),label:name+' '+S.base,oninput(){
     const v=clean(this.value);if(v!==this.value)this.value=v;
     (db.base[date]||(db.base[date]={}))[id]=v;
     todays(id).forEach((s,i)=>{if(s[1])s[0]=auto(i)});
-    save();weights.forEach((e,i)=>{e.value=(todays(id)[i]||[])[0]||auto(i)});mark();
+    save();weights.forEach((e,i)=>{e.value=(todays(id)[i]||[])[0]||auto(i)});ghost();mark();
   }}),'kg'));
   for(let i=0;i<n;i++){
     const now=todays(id)[i]||[],hint=p&&p.sets[i]||[],kid=[];
-    kid.push(el('span',{},i+1+'세트',...(pl[i][0]?[el('small',{textContent:pl[i][0]})]:[])));
+    kid.push(el('span',{},i+1+'세트',...(pl[i][0]?[el('small',{textContent:pl[i][0]})]:[]),el('small',{className:'prb'})));
     const sameW=st==='straight'||st==='restpause';
     if(!sameW){
-      const w=el('input',{type:'text',inputMode:'decimal',autocomplete:'off',maxLength:6,value:now[0]||auto(i),placeholder:free?hint[0]||'':'',label:`${name} ${i+1}세트 무게`,oninput(){const v=clean(this.value);if(v!==this.value)this.value=v;record(id,i,0,v);mark()}});
+      const w=el('input',{type:'text',inputMode:'decimal',autocomplete:'off',maxLength:6,value:now[0]||auto(i),placeholder:free?hint[0]||'':'',label:`${name} ${i+1}세트 무게`,oninput(){const v=clean(this.value);if(v!==this.value)this.value=v;record(id,i,0,v);ghost();mark()}});
       if(!free)weights.push(w);kid.push(w,'kg');
     }
-    kid.push(el('input',{className:'r',type:'text',inputMode:'numeric',autocomplete:'off',maxLength:4,value:now[1]||'',placeholder:hint[1]||'',label:`${name} ${i+1}세트 횟수`,oninput(){
+    kid.push(el('input',{className:'r',type:'text',inputMode:'numeric',autocomplete:'off',maxLength:4,value:now[1]||'',label:`${name} ${i+1}세트 횟수`,onchange(){announce(id,i)},oninput(){
       const v=this.value.replace(/\D/g,'');if(v!==this.value)this.value=v;
       record(id,i,1,v);
       if(!free){const s=todays(id)[i];if(v&&s&&!s[0])record(id,i,0,sameW?auto(i):weights[i].value);if(!v)record(id,i,0,'')}
       mark();
     }}),'회');
+    repIn.push(kid[kid.length-2]);
     const row=el('div',{className:'set'+(sameW?' one':'')},...kid);row.dataset.k=id+':'+i;c.append(row);
   }
+  ghost();
   const jump=el('button',{className:'jump',textContent:'이 운동 하기',hidden:true,onclick:()=>jumpTo(id)});jump.dataset.id=id;
   c.append(el('div',{className:'count'},
     el('button',{textContent:'−',label:name+' 세트 줄이기',disabled:n<2,onclick(){
@@ -1089,10 +1234,14 @@ function editRow(id,i,r){
       if(this.value)db.focus[id]=this.value;else delete db.focus[id];save();render()}));
 }
 // 이 날 루틴에 추가. 같은 운동이 있으면 기록을 이어 씀
-function addExercise(name,f){
-  const r=list(db.week[day]);let id=findId(name,f);
+function ensureId(name,f){
+  let id=findId(name,f);
   if(!id&&f){id=findId(name,'');if(id)db.focus[id]=f}
   if(!id){id='e'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);db.names[id]=name;if(f)db.focus[id]=f}
+  return id;
+}
+function addExercise(name,f){
+  const r=list(db.week[day]),id=ensureId(name,f);
   if(r.includes(id)){save();return false}
   r.push(id);save();return true;
 }
@@ -1164,7 +1313,7 @@ function render(){
   const title=el('p',{className:'title',textContent:DAYS[day]+'요일 · '+(name||'쉬는 날')});
   if(!name)$('list').replaceChildren(title,...(editing?[]:[cardioCard()]));
   else if(editing)$('list').replaceChildren(title,...r.map((id,i)=>editRow(id,i,r)),el('button',{className:'key',textContent:'운동 추가',onclick:openPicker}),el('p',{className:'note',textContent:'루틴에서 빼도 기록은 남아요. 같은 운동을 다시 추가하면 이어져요.'}));
-  else if(r.length)$('list').replaceChildren(title,cardioCard(),...(ses?[]:[el('button',{className:'key start',textContent:'운동 시작',onclick:startSession})]),...r.map(card));
+  else if(r.length)$('list').replaceChildren(title,cardioCard(),...(ses?[]:[el('button',{className:'key start',textContent:'운동 시작',onclick:startSession})]),...dayIds(name).map((id,i)=>card(id,i,r,r[i])));
   else $('list').replaceChildren(title,cardioCard(),el('div',{className:'card'},el('p',{textContent:name+' 루틴이 비어 있어요.'}),el('button',{className:'key',textContent:'운동 추가',onclick(){editing=true;openPicker()}})));
   $('foot').replaceChildren(...(editing?[
     el('div',{className:'backup'},el('button',{textContent:'분할 바꾸기',onclick(){go({step:'level'})}}),el('button',{textContent:'요일 배정',onclick(){go(db.level?{step:'week',level:db.level,names:db.split,only:true}:{step:'level'})}})),
